@@ -8,6 +8,10 @@
 
 [MCP](https://modelcontextprotocol.io/) server,让 Claude(或任何 MCP 兼容的 AI agent)用浏览器 cookies 操作 Twitter/X。同一个 `twikit-mcp` 二进制还能当 CLI 用,适合 shell 脚本和调试。
 
+## 0.1.46 新增
+
+- **纯数字 ID 不再被四舍五入成另一条推** — 从 0.1.36 起,所有 ID 参数对外声明为"整数或字符串"。Claude Code 据此把纯数字的 ID 当 JSON 数字发出,中途经过 JavaScript 双精度浮点:`2129718986375823871` 到服务端变成了 `2129718986375824000`,一个合法但不存在的 ID。读操作报"找不到",`like_tweet` 这类写操作理论上可能落到别人的推上。现在 schema 只声明字符串,客户端没有可以转换的目标类型。运行时照样接受整数,#111 对回传 X 数字 `id` 的客户端的修复不受影响。(closes #126)
+
 ## 0.1.45 新增
 
 - **CI:评审 API 连不上不再让 PR 变红** — `pr-review.yml` 本来写了"警告并跳过"的兜底,但 GitHub 的 `run:` 跑在 `bash -e` 下,curl 非零退出(超时 / DNS / 连接被拒)会在兜底之前就杀掉步骤。[Run #141](https://github.com/tangivis/twitter-mcp/actions/runs/32003925207) 就是这么死的,把一个已经 approve 的 PR 弄红了。三处调用点现在都捕获 curl 退出码,按原本意图降级。配套测试**直接从工作流里抽出真实 shell**、配桩 `curl` 执行,所以不会和 CI 实跑的内容脱节 —— 它上线第一次就在 `issue-triage.yml` 里揪出了同一个尚未爆发的洞。(closes #124)

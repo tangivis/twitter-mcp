@@ -8,6 +8,10 @@
 
 An [MCP](https://modelcontextprotocol.io/) server that lets Claude (or any MCP-compatible AI agent) interact with Twitter/X using browser cookies. The same `twikit-mcp` binary doubles as a CLI for shell scripts and debugging.
 
+## What's new in 0.1.46
+
+- **Numeric IDs no longer get rounded into a different tweet** — since 0.1.36 every ID parameter advertised `integer` as well as `string`. Claude Code took that as an invitation to send a digit-only ID as a JSON number, converting it through a JavaScript double on the way: `2129718986375823871` arrived as `2129718986375824000`, a perfectly valid ID for a tweet that does not exist. Reads failed with "not found"; a write such as `like_tweet` could in principle land on someone else's tweet. The schema now advertises `string` only, so clients have nothing to cast to. Integers are still accepted at runtime, so the #111 fix for clients that echo X's numeric `id` is unchanged. (closes #126)
+
 ## What's new in 0.1.45
 
 - **CI: an unreachable review API no longer fails the PR** — `pr-review.yml` had a warn-and-skip handler for a bad LLM response, but GitHub runs `run:` blocks under `bash -e`, so a non-zero `curl` exit (timeout, DNS, connection refused) killed the step *before* the handler ran. [Run #141](https://github.com/tangivis/twitter-mcp/actions/runs/32003925207) died that way and turned an already-approved PR red. All three call sites now capture curl's status and degrade as intended. A test extracts the real shell out of the workflow and runs it against a stub `curl`, so it can't drift from what CI executes — and it immediately found the same latent bug in `issue-triage.yml`. (closes #124)

@@ -10,9 +10,16 @@ used to die at pydantic validation before any server code ran:
     input_value=2087887408440164663, input_type=int]
 
 Fix under test: every snowflake-shaped parameter is annotated `IdStr`
-(an `Annotated[str, BeforeValidator]` that losslessly coerces int→str
-and advertises `anyOf: [integer, string]` in the JSON Schema), and the
-URL helpers tolerate int defensively for paths that bypass pydantic.
+(an `Annotated[str, BeforeValidator]` that losslessly coerces int→str),
+and the URL helpers tolerate int defensively for paths that bypass
+pydantic.
+
+Issue #126 narrowed what the schema *advertises*: `IdStr` used to publish
+`anyOf: [integer, string]`, and Claude Code took that as licence to turn a
+digit-only string into a JSON number through a JavaScript double, so
+`"2129718986375823871"` arrived as `2129718986375824000`: a valid int for
+a tweet that does not exist. The schema is now string-only; the runtime
+still accepts ints, which is all #111 needed.
 
 Floats are deliberately NOT coerced: these IDs exceed 2^53, so a float
 is already precision-corrupted — accepting it would silently fetch the
@@ -185,12 +192,34 @@ def test_id_param_inventory_is_nonempty():
     list(_id_params_by_tool()),
     ids=[f"{t}.{p}" for t, p, _ in _id_params_by_tool()],
 )
-def test_every_id_param_schema_admits_integer(tool_name, prop_name, prop):
-    """X returns these IDs as JSON numbers; the advertised schema must
-    accept them. `IdStr` renders as anyOf[integer, string] (issue #111)."""
+def test_every_id_param_schema_is_string_only(tool_name, prop_name, prop):
+    """Issue #126: advertising `integer` invites clients to cast a
+    digit-only string to a number, and a JS double rounds a 19-digit
+    snowflake to a different, valid-looking ID. Runtime still accepts
+    ints (#111, covered above); the schema must not offer them."""
     dumped = json.dumps(prop)
-    assert '"integer"' in dumped, (
-        f"{tool_name}.{prop_name} schema is {dumped} — rejects JSON-number "
-        f"IDs. Annotate it `IdStr` (or `IdStr | None` / `list[IdStr]`), "
-        f"not plain `str`; see issue #111."
+    assert '"integer"' not in dumped and '"number"' not in dumped, (
+        f"{tool_name}.{prop_name} schema is {dumped}: it offers a numeric "
+        f"type, so JS clients may round the ID before sending it. Keep the "
+        f"param `IdStr` and keep `IdStr`'s json_schema_input_type=str; "
+        f"see issue #126."
     )
+    assert '"string"' in dumped, f"{tool_name}.{prop_name} schema is {dumped}"
+
+
+def test_get_tweet_id_schema_is_plain_string():
+    """The exact shape a client sees for the reported tool."""
+    prop = server._registered_tools()["get_tweet"].parameters["properties"]["tweet_id"]
+    assert prop.get("type") == "string", prop
+    assert "anyOf" not in prop, prop
+
+
+async def test_rounded_int_is_passed_through_not_repaired(fake_client):
+    """Documents the limit of server-side defence: an int that a client
+    already rounded is indistinguishable from a real ID, so the server
+    can only prevent the rounding upstream (via the schema), not undo it."""
+    rounded = 2129718986375824000
+    fake_client.get_tweets_by_ids = AsyncMock(return_value=[_fake_tweet(str(rounded))])
+    tool = server._registered_tools()["get_tweet"]
+    await _run(tool, {"tweet_id": rounded})
+    fake_client.get_tweets_by_ids.assert_awaited_once_with([str(rounded)])
