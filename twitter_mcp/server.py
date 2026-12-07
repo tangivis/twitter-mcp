@@ -131,10 +131,16 @@ def _id_to_str(value: object) -> object:
     return value
 
 
-IdStr = typing.Annotated[
-    str, BeforeValidator(_id_to_str, json_schema_input_type=int | str)
-]
-"""Snowflake-ID parameter type: handler sees `str`, schema admits int | str."""
+IdStr = typing.Annotated[str, BeforeValidator(_id_to_str, json_schema_input_type=str)]
+"""Snowflake-ID parameter type: handler sees `str`, runtime accepts int | str,
+schema advertises `str` only.
+
+The schema deliberately under-states what is accepted (issue #126). Offering
+`integer` led Claude Code to cast digit-only strings to a JS double before
+sending, rounding a 19-digit snowflake to a different ID that the server then
+receives as a perfectly valid `int`. Clients that send ints anyway (#111) are
+still coerced losslessly by `_id_to_str`.
+"""
 
 
 def _parse_article_url_or_id(value: int | str | None) -> str | None:
